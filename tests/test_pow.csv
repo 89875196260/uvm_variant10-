@@ -1,0 +1,9 @@
+load_const,300,2
+load_const,304,3
+load_const,404,10
+load_const,408,5
+load_const,200,300
+load_const,204,400
+pow,4,200,204,500
+load_const,200,304
+pow,8,200,204,504

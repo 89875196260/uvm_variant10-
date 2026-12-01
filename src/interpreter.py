@@ -1,4 +1,4 @@
-"""Модуль интерпретатора для УВМ (Вариант 10). Этап 3: память и базовые команды."""
+"""Модуль интерпретатора для УВМ (Вариант 10). Этап 4: АЛУ и pow()."""
 
 import argparse
 import csv
@@ -6,6 +6,7 @@ from pathlib import Path
 
 OP_LOAD_CONST = 0
 OP_READ_MEM = 1
+OP_POW = 3
 OP_WRITE_MEM = 4
 
 CMD_SIZE = 7
@@ -18,8 +19,11 @@ MASK_16 = 0xFFFF
 MASK_22 = 0x3FFFFF
 
 SHIFT_B = 3
-SHIFT_C = 14
-SHIFT_D = 25
+SHIFT_C_STD = 14
+SHIFT_D_WRITE = 25
+SHIFT_C_POW = 19
+SHIFT_D_POW = 30
+SHIFT_E_POW = 41
 
 
 def read_word(memory: bytearray, addr: int) -> int:
@@ -34,30 +38,60 @@ def write_word(memory: bytearray, addr: int, value: int) -> None:
     memory[addr : addr + WORD_SIZE] = data
 
 
+def decode_load_const(val: int) -> dict[str, int]:
+    """Декодирует поля команды load_const (A=0)."""
+    return {
+        "A": OP_LOAD_CONST,
+        "B": (val >> SHIFT_B) & MASK_11,
+        "C": (val >> SHIFT_C_STD) & MASK_22,
+    }
+
+
+def decode_read_mem(val: int) -> dict[str, int]:
+    """Декодирует поля команды read_mem (A=1)."""
+    return {
+        "A": OP_READ_MEM,
+        "B": (val >> SHIFT_B) & MASK_11,
+        "C": (val >> SHIFT_C_STD) & MASK_11,
+    }
+
+
+def decode_write_mem(val: int) -> dict[str, int]:
+    """Декодирует поля команды write_mem (A=4)."""
+    return {
+        "A": OP_WRITE_MEM,
+        "B": (val >> SHIFT_B) & MASK_11,
+        "C": (val >> SHIFT_C_STD) & MASK_11,
+        "D": (val >> SHIFT_D_WRITE) & MASK_16,
+    }
+
+
+def decode_pow(val: int) -> dict[str, int]:
+    """Декодирует поля команды pow (A=3)."""
+    return {
+        "A": OP_POW,
+        "B": (val >> SHIFT_B) & MASK_16,
+        "C": (val >> SHIFT_C_POW) & MASK_11,
+        "D": (val >> SHIFT_D_POW) & MASK_11,
+        "E": (val >> SHIFT_E_POW) & MASK_11,
+    }
+
+
+DECODERS = {
+    OP_LOAD_CONST: decode_load_const,
+    OP_READ_MEM: decode_read_mem,
+    OP_WRITE_MEM: decode_write_mem,
+    OP_POW: decode_pow,
+}
+
+
 def decode_instruction(raw_bytes: bytes) -> dict[str, int]:
     """Декодирует 7 байт команды в промежуточное представление."""
     val = int.from_bytes(raw_bytes, "little")
     opcode = val & MASK_3
-    if opcode == OP_LOAD_CONST:
-        return {
-            "A": opcode,
-            "B": (val >> SHIFT_B) & MASK_11,
-            "C": (val >> SHIFT_C) & MASK_22,
-        }
-    if opcode == OP_READ_MEM:
-        return {
-            "A": opcode,
-            "B": (val >> SHIFT_B) & MASK_11,
-            "C": (val >> SHIFT_C) & MASK_11,
-        }
-    if opcode == OP_WRITE_MEM:
-        return {
-            "A": opcode,
-            "B": (val >> SHIFT_B) & MASK_11,
-            "C": (val >> SHIFT_C) & MASK_11,
-            "D": (val >> SHIFT_D) & MASK_16,
-        }
-    raise ValueError(f"Неизвестный код операции: {opcode}")
+    if opcode not in DECODERS:
+        raise ValueError(f"Неизвестный код операции: {opcode}")
+    return DECODERS[opcode](val)
 
 
 def exec_load_const(memory: bytearray, instr: dict[str, int]) -> None:
@@ -79,10 +113,23 @@ def exec_write_mem(memory: bytearray, instr: dict[str, int]) -> None:
     write_word(memory, target_addr, val)
 
 
+def exec_pow(memory: bytearray, instr: dict[str, int]) -> None:
+    """Выполняет команду A=3: mem[E] = mem[mem[C]] ** mem[mem[D] + B]."""
+    addr_op1 = read_word(memory, instr["C"])
+    op1 = read_word(memory, addr_op1)
+
+    base_addr_op2 = read_word(memory, instr["D"])
+    op2 = read_word(memory, base_addr_op2 + instr["B"])
+
+    result = int(op1**op2)
+    write_word(memory, instr["E"], result)
+
+
 EXECUTORS = {
     OP_LOAD_CONST: exec_load_const,
     OP_READ_MEM: exec_read_mem,
     OP_WRITE_MEM: exec_write_mem,
+    OP_POW: exec_pow,
 }
 
 
@@ -97,8 +144,7 @@ def run_program(binary_path: Path) -> bytearray:
     while pc < prog_len:
         raw_cmd = bytes(memory[pc : pc + CMD_SIZE])
         instr = decode_instruction(raw_cmd)
-        opcode = instr["A"]
-        EXECUTORS[opcode](memory, instr)
+        EXECUTORS[instr["A"]](memory, instr)
         pc += CMD_SIZE
     return memory
 
